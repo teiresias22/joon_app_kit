@@ -1,0 +1,87 @@
+# Flutter 앱 공용 검사 — 앱 레포에서 부른다:
+#   jobs:
+#     check:
+#       uses: teiresias22/joon_app_kit/.github/workflows/flutter-ci.yml@ci-v1
+#       with:
+#         setup: touch .env
+# 비밀값 없이 돈다. 빌드·배포는 하지 않는다.
+name: flutter-ci
+
+on:
+  workflow_call:
+    inputs:
+      flutter-version:
+        type: string
+        default: '3.47.6' # 로컬 툴체인과 맞출 것
+      working-directory:
+        type: string
+        default: '.'
+      setup:
+        description: pub get 전에 돌릴 셸(.env 스텁 등)
+        type: string
+        default: ''
+      build-runner:
+        type: boolean
+        default: false
+      format:
+        description: all(생성 파일 제외 전체) · changed(PR이 바꾼 파일 중 원래 포맷돼 있던 것) · none
+        type: string
+        default: all
+      fatal-infos:
+        type: boolean
+        default: true
+      test-args:
+        description: 'flutter test 인자 (예 --exclude-tags marketing)'
+        type: string
+        default: ''
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.format == 'changed' && 0 || 1 }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          channel: stable
+          cache: true
+
+      - if: inputs.setup != ''
+        run: ${{ inputs.setup }}
+
+      - run: flutter pub get
+
+      - if: inputs.build-runner
+        run: dart run build_runner build --delete-conflicting-outputs
+
+      - name: dart format (all)
+        if: inputs.format == 'all'
+        run: dart format -o none --set-exit-if-changed $(git ls-files '*.dart' | grep -vE '\.(g|freezed)\.dart$')
+
+      # main에 포맷 안 된 파일이 남은 레포용 — 새 파일이거나 기준 브랜치에서 포맷돼 있던 파일만 본다
+      - name: dart format (changed)
+        if: inputs.format == 'changed' && github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          fail=0
+          for f in $(git diff --name-only --diff-filter=AMR "$BASE" HEAD -- '*.dart' | grep -vE '\.(g|freezed)\.dart$'); do
+            if git cat-file -e "$BASE:$f" 2>/dev/null; then
+              # 패키지 안에 둬야 같은 언어 버전(포맷 스타일)으로 본다
+              git show "$BASE:$f" > .dart_tool/format_base.dart
+              dart format -o none --set-exit-if-changed .dart_tool/format_base.dart >/dev/null || continue
+            fi
+            dart format -o none --set-exit-if-changed "$f" >/dev/null || { echo "::error file=$f::dart format 필요"; fail=1; }
+          done
+          exit $fail
+
+      - run: flutter analyze ${{ inputs.fatal-infos && '--fatal-infos' || '--no-fatal-infos' }}
+
+      - run: flutter test ${{ inputs.test-args }}
