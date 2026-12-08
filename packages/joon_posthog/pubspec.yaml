@@ -1,0 +1,20 @@
+name: joon_posthog
+description: PostHog setup, shared product-event helpers and Android install attribution for Joon's indie apps.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  play_install_referrer: ^0.5.0
+  posthog_flutter: ^5.23.1
+  shared_preferences: ^2.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

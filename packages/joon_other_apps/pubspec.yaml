@@ -1,0 +1,22 @@
+name: joon_other_apps
+description: Developer's other apps screen for Joon's indie apps.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  android_intent_plus: ^6.1.0
+  cached_network_image: ^4.0.4
+  http: ^1.2.0
+  package_info_plus: ^10.0.0
+  url_launcher: ^6.2.2
+  video_player: ^2.9.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
