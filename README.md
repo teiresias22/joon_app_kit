@@ -7,6 +7,7 @@ Small Flutter packages shared by my indie apps. Each package is used on its own,
 | `joon_other_apps` | "Other apps by this developer" screen. Reads `https://apps.joon.is-a.dev/developer-apps.json` |
 | `joon_review_prompt` | Asks for a store review after a few good moments, at most once every 120 days |
 | `joon_posthog` | PostHog setup with `app`/`environment` properties, identity switching, Android install attribution |
+| `joon_restore_credentials` | Android zero-tap sign-in restore on a new device (Credential Manager Restore Credentials) for Supabase apps. Server: `deno/restore_key.ts` |
 
 ## Use
 
@@ -57,4 +58,10 @@ Each repo keeps a copy in `supabase/functions/_shared/` so deploys don't depend 
 tools/sync_deno.sh ../color_of_days google apple
 ```
 
-Copies: color_of_days (google, apple) · trace_line (google, apple) · time_with_me (apple) · munjang_gyeot (google, apple) · indie-marketing (google).
+`deno/restore_key.ts` is the WebAuthn server for `joon_restore_credentials` (Google Play requires zero-tap restore from 2027-04). Each app adds:
+
+1. `restore_keys` table: copy `deno/restore_keys.sql` into `supabase/migrations/`
+2. `_shared/restore_key.ts` (sync) and a `restore-key` function that calls `restoreKeyHandler` with the app's signing cert SHA-256 list. Deploy with `--no-verify-jwt`
+3. In the app: `restore()` before deciding signed-in state, `ensureKey()` on sign-in, `forget()` right before sign-out
+
+Copies: color_of_days (google, apple, restore_key) · trace_line (google, apple) · time_with_me (apple) · munjang_gyeot (google, apple) · indie-marketing (google).

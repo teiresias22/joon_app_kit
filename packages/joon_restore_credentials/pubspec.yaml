@@ -1,0 +1,25 @@
+name: joon_restore_credentials
+description: Android 새 기기 제로탭 로그인 복원(Credential Manager Restore Credentials) + Supabase 세션 연결.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.5.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  http: ^1.2.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.joon.joon_restore_credentials
+        pluginClass: JoonRestoreCredentialsPlugin
