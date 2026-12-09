@@ -109,6 +109,11 @@ void main() {
     expect(functionCalls.map((b) => b['action']), ['restore-options', 'restore']);
     expect(functionCalls.last['response'], {'id': 'cred-1', 'kind': 'assertion'});
     expect(device.markers['restore_attempted'], 'restored');
+    // 옮겨 온 키를 이 기기의 키로 쓴다 — 새로 만들지 않는다
+    expect(device.markers['key'], 'cred-1');
+    await rc.ensureKey();
+    expect(functionCalls.map((b) => b['action']), ['restore-options', 'restore']);
+    expect(device.calls.where((m) => m == 'create'), isEmpty);
   });
 
   test('키가 없는 기기는 한 번만 묻는다', () async {
@@ -136,6 +141,7 @@ void main() {
     final rc = RestoreCredentials(c, isAndroid: true);
     await rc.restore(); // 세션 확보
     device.hasKey = false;
+    device.markers.remove('key'); // 일반 로그인처럼 이 기기에 키가 없는 상태로
     functionCalls.clear();
 
     await Future.wait([rc.ensureKey(), rc.ensureKey()]); // 겹친 호출

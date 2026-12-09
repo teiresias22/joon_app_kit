@@ -85,9 +85,10 @@ class RestoreCredentials {
         await _write(_attemptMarker, 'no_key');
         return false;
       }
+      final assertion = jsonDecode(response) as Map<String, dynamic>;
       final Map<String, dynamic> restored;
       try {
-        restored = await _call('restore', {'response': jsonDecode(response)});
+        restored = await _call('restore', {'response': assertion});
       } on FunctionException catch (e) {
         // 4xx = 서버가 키를 모르거나 끈 경우 — 다시 물어도 같다
         if (e.status >= 400 && e.status < 500) await _write(_attemptMarker, 'rejected');
@@ -98,6 +99,8 @@ class RestoreCredentials {
         tokenHash: restored['tokenHash'] as String,
       );
       await _write(_attemptMarker, 'restored');
+      // 옮겨 온 키가 이제 이 기기의 키다 — 표시를 남겨 ensureKey가 새 키를 또 만들지 않게(서버에 안 쓰는 키가 쌓이지 않게)
+      await _write(_keyMarker, assertion['id'] as String);
       return _client.auth.currentSession != null;
     } catch (e) {
       debugPrint('restore key 로그인 실패: $e');
