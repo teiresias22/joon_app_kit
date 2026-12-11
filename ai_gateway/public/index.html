@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI connectors — Joon's apps</title>
+<meta name="description" content="Connect Claude and other AI apps to Color of Days, Time with Me, Almost and Discard over MCP.">
+<style>
+  :root { color-scheme: light dark; --ink: #1d1d1f; --quiet: #6e6e73; --line: #e5e5ea; --bg: #fff; --code: #f5f5f7; --accent: #3b6fd8; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f5f5f7; --quiet: #a1a1a6; --line: #38383a; --bg: #111; --code: #1c1c1e; --accent: #7fa6ff; } }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 8px; } h2 { font-size: 20px; margin: 40px 0 12px; } h3 { font-size: 16px; margin: 20px 0 6px; }
+  p, li { color: var(--ink); } .lead { color: var(--quiet); margin: 0 0 24px; }
+  code { background: var(--code); padding: 2px 6px; border-radius: 6px; font-size: 14px; word-break: break-all; }
+  pre { background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; } th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--quiet); font-weight: 600; } a { color: var(--accent); } .soon { color: var(--quiet); font-size: 14px; }
+  footer { margin-top: 48px; color: var(--quiet); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI connectors</h1>
+  <p class="lead">Let your AI assistant read and write your own records in my apps, over the Model Context Protocol (MCP).
+  You stay in control: you create the key in the app, choose read-only or read-and-write, and can revoke it at any time.</p>
+
+  <h2>Connector addresses</h2>
+  <table>
+    <tr><th>App</th><th>MCP server URL</th><th>What the AI can do</th></tr>
+    <tr><td><a href="https://apps.joon.is-a.dev/colorofdays/">Color of Days</a></td><td><code>https://ai.joon.is-a.dev/colorofdays/mcp</code></td><td>Read your day colors and notes, record today's color</td></tr>
+    <tr><td><a href="https://apps.joon.is-a.dev/time-with-me/">Time with Me</a></td><td><code>https://ai.joon.is-a.dev/time-with-me/mcp</code></td><td>Read and add events in your shared spaces</td></tr>
+    <tr><td><a href="https://apps.joon.is-a.dev/almost/">Almost</a></td><td><code>https://ai.joon.is-a.dev/almost/mcp</code></td><td>Read your wishes, add and check in</td></tr>
+    <tr><td><a href="https://apps.joon.is-a.dev/discard/">Discard</a></td><td><code>https://ai.joon.is-a.dev/discard/mcp</code></td><td>Read your discards and stats, add new ones</td></tr>
+  </table>
+
+  <h2>How to connect</h2>
+  <h3>1. Create a key in the app</h3>
+  <p>Open the app, go to Settings, then <b>AI connection</b>, and create a key. Turn on writing only if you want the AI to add records.
+  The key is shown once — copy it right away.</p>
+
+  <h3>2. Add the connector to your AI</h3>
+  <p><b>Claude (web and desktop)</b> — Settings → Connectors → Add custom connector. Paste the MCP server URL and, under authentication, choose API key and paste your key.</p>
+  <p><b>Claude Code</b></p>
+  <pre>claude mcp add --transport http colorofdays https://ai.joon.is-a.dev/colorofdays/mcp \
+  --header "Authorization: Bearer &lt;your key&gt;"</pre>
+  <p><b>Other MCP clients</b> — use Streamable HTTP with the header <code>Authorization: Bearer &lt;your key&gt;</code>.</p>
+  <p class="soon">ChatGPT and Gemini need OAuth sign-in. That is coming next: you will approve the connection inside the app, without copying a key.</p>
+
+  <h2>Privacy</h2>
+  <ul>
+    <li>This gateway only forwards requests to each app's own server. It stores nothing.</li>
+    <li>A key can only reach your own records. The servers keep a short audit log (which action, when, result) — not the content.</li>
+    <li>Revoke a key in the app and the AI loses access on its next request.</li>
+  </ul>
+
+  <h2>For developers</h2>
+  <p>Each app also has a REST API at <code>https://ai.joon.is-a.dev/&lt;app&gt;/v1/…</code> with the same key. Writes need an <code>Idempotency-Key</code> header; limits are 60 requests and 20 writes per minute per key.</p>
+
+  <footer>Made by Joon · <a href="https://joon.is-a.dev">joon.is-a.dev</a> · <a href="https://apps.joon.is-a.dev">apps</a></footer>
+</main>
+</body>
+</html>
