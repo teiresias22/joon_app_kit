@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'agent_connector.dart';
 import 'agent_key.dart';
 
 class AgentKeysStrings {
@@ -79,14 +80,23 @@ class AgentKeysScreen extends StatefulWidget {
     required this.backend,
     required this.strings,
     this.apiUrl,
+    this.connector,
+    this.connectorStrings,
     this.bodyBuilder,
-  });
+  }) : assert(
+         (connector == null) == (connectorStrings == null),
+         'connector와 connectorStrings는 같이 넘긴다',
+       );
 
   final AgentKeysBackend backend;
   final AgentKeysStrings strings;
 
-  /// AI에 알려 줄 함수 주소. null이면 보여 주지 않는다.
+  /// v1 REST 함수 주소. null이면 보여 주지 않는다. [connector]가 있으면 "고급" 아래로 접는다.
   final String? apiUrl;
+
+  /// 원격 MCP 커넥터(v1.4.0). 있으면 커넥터 주소·연결 안내·키가 들어간 설정 복사 버튼을 보여 준다.
+  final AgentConnector? connector;
+  final AgentConnectorStrings? connectorStrings;
 
   /// 본문을 감싼다 — 예: 태블릿에서 폭을 제한하는 앱 공용 위젯.
   final Widget Function(Widget body)? bodyBuilder;
@@ -135,7 +145,9 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
         builder: (_) => _CreatedDialog(
           strings: s,
           keyText: created.key,
-          apiUrl: widget.apiUrl,
+          apiUrl: widget.connector == null ? widget.apiUrl : null,
+          connector: widget.connector,
+          connectorStrings: widget.connectorStrings,
           onCopy: _copy,
         ),
       );
@@ -215,7 +227,40 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
             children: [
               Text(s.intro, style: Theme.of(context).textTheme.bodyMedium),
-              if (widget.apiUrl != null) ...[
+              if (widget.connector case final c?) ...[
+                const SizedBox(height: 16),
+                _ApiUrl(
+                  label: widget.connectorStrings!.urlLabel,
+                  url: c.url,
+                  copyLabel: s.copy,
+                  onCopy: _copy,
+                ),
+                const SizedBox(height: 4),
+                AgentConnectorGuide(strings: widget.connectorStrings!),
+                if (widget.apiUrl != null)
+                  Theme(
+                    data: Theme.of(
+                      context,
+                    ).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.code_rounded),
+                      title: Text(
+                        widget.connectorStrings!.advancedTitle,
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      children: [
+                        _ApiUrl(
+                          label: s.apiUrlLabel,
+                          url: widget.apiUrl!,
+                          copyLabel: s.copy,
+                          onCopy: _copy,
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                  ),
+              ] else if (widget.apiUrl != null) ...[
                 const SizedBox(height: 16),
                 _ApiUrl(
                   label: s.apiUrlLabel,
@@ -424,12 +469,16 @@ class _CreatedDialog extends StatelessWidget {
     required this.strings,
     required this.keyText,
     required this.apiUrl,
+    required this.connector,
+    required this.connectorStrings,
     required this.onCopy,
   });
 
   final AgentKeysStrings strings;
   final String keyText;
   final String? apiUrl;
+  final AgentConnector? connector;
+  final AgentConnectorStrings? connectorStrings;
   final void Function(String) onCopy;
 
   @override
@@ -467,6 +516,28 @@ class _CreatedDialog extends StatelessWidget {
                 label: Text(strings.copy),
               ),
             ),
+            if (connector case final c?) ...[
+              const SizedBox(height: 16),
+              Text(connectorStrings!.copyHint),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => onCopy(c.claudeCodeCommand(keyText)),
+                  icon: const Icon(Icons.terminal_rounded),
+                  label: Text(connectorStrings!.copyCodeCommand),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => onCopy(c.claudeDesktopConfig(keyText)),
+                  icon: const Icon(Icons.desktop_windows_rounded),
+                  label: Text(connectorStrings!.copyDesktopConfig),
+                ),
+              ),
+            ],
             if (apiUrl != null) ...[
               const SizedBox(height: 12),
               Text(strings.apiUrlLabel, style: theme.textTheme.labelMedium),
