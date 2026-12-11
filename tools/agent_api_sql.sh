@@ -8,7 +8,8 @@ kind="$1"; prefix="$2"
 src="$(dirname "$0")/../deno/agent_api_keys.sql"
 case "$kind" in
   supabase) uid='auth.uid()'; idtype='uuid'; iddef='references auth.users (id) on delete cascade'
-            roles='anon, authenticated'; auth='authenticated'; sp='public, pg_temp' ;;
+            roles='anon, authenticated'; auth='authenticated'; sp='public, pg_temp'
+            svc='grant execute on function prune_agent_logs() to service_role;' ;;
   almost)   uid='(SELECT private.uid())'; idtype='text'; iddef=''
             roles='anonymous, authenticated'; auth='authenticated'; sp='public, pg_temp' ;;
   discard)  uid='auth.user_id()'; idtype='text'; iddef=''
@@ -17,4 +18,4 @@ case "$kind" in
 esac
 sed -e "s/__PREFIX__/$prefix/g" -e "s/__UID__/$uid/g" -e "s/__USER_ID_TYPE__/$idtype/g" \
     -e "s/__USER_ID_DEFAULT__/$iddef/g" -e "s/__APP_ROLES__/$roles/g" -e "s/__AUTH_ROLE__/$auth/g" \
-    -e "s/__SEARCH_PATH__/$sp/g" "$src"
+    -e "s/__SEARCH_PATH__/$sp/g" -e "s/__SERVICE_GRANT__/${svc:-}/" "$src"

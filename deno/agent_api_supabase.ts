@@ -12,6 +12,7 @@ type Cached = { token: string; expiresAt: number };
 export function supabaseAgentStore(url: string, serviceKey: string, anonKey: string): AgentStore {
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const cache = new Map<string, Cached>();
+  let lastPrune = 0;
 
   return {
     async findKey(keyHash) {
@@ -29,6 +30,11 @@ export function supabaseAgentStore(url: string, serviceKey: string, anonKey: str
     async audit(entry) {
       const { error } = await admin.from("agent_audit_log").insert(entry);
       if (error) throw new StoreError(`audit: ${error.code}`);
+      // 감사 90일·멱등 24시간 정리 — 인스턴스마다 하루 한 번쯤
+      if (Date.now() - lastPrune > 24 * 3600_000) {
+        lastPrune = Date.now();
+        await admin.rpc("prune_agent_logs");
+      }
     },
     async getIdempotent(keyId, idemKey) {
       const { data, error } = await admin

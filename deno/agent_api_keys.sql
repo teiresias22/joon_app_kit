@@ -91,7 +91,7 @@ revoke execute on function revoke_agent_key(uuid) from public;
 grant execute on function create_agent_key(text, text[]) to __AUTH_ROLE__;
 grant execute on function revoke_agent_key(uuid) to __AUTH_ROLE__;
 
--- 보관: 감사 90일, 멱등 24시간. 매일 지운다(Supabase는 pg_cron, Neon은 함수가 가끔 부른다).
+-- 보관: 감사 90일, 멱등 24시간. agent-api 함수가 인스턴스마다 하루 한 번쯤 부른다(pg_cron 없는 프로젝트도 같게).
 create or replace function prune_agent_logs()
   returns void
   language sql security definer set search_path = __SEARCH_PATH__
@@ -100,3 +100,4 @@ as $$
   delete from agent_idempotency where created_at < now() - interval '24 hours';
 $$;
 revoke execute on function prune_agent_logs() from public;
+__SERVICE_GRANT__
