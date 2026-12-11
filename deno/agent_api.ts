@@ -230,8 +230,11 @@ export function agentApiHandler(config: AgentApiConfig): (req: Request) => Promi
     if (idem && status < 300) {
       await store.putIdempotent(key.id, idem, { status, body: out }).catch((e) => console.error("putIdempotent", e));
     }
+    // MCP 도구 호출(agent_mcp.ts가 X-Mcp-Tool을 붙인다)은 mcp:<도구>로 남긴다
+    const tool = req.headers.get("X-Mcp-Tool") ?? "";
+    const auditPath = /^[a-z_]{1,64}$/.test(tool) ? `mcp:${tool}` : route.pattern;
     await store
-      .audit({ key_id: key.id, user_id: key.user_id, method: route.method, path: route.pattern, status, target_id: targetId })
+      .audit({ key_id: key.id, user_id: key.user_id, method: route.method, path: auditPath, status, target_id: targetId })
       .catch((e) => console.error("audit", e));
     return json(out, status);
   };

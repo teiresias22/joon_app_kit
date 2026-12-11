@@ -1,0 +1,5 @@
+# Cloudflare Pages 프로젝트 — Worker 커스텀 도메인은 is-a.dev(다른 Cloudflare 계정의 영역)에 못 붙여 Pages를 쓴다.
+# 배포: npx wrangler pages deploy   (처음 한 번: npx wrangler login, npx wrangler pages project create joon-ai)
+name = "joon-ai"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
