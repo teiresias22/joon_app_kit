@@ -26,16 +26,9 @@ export function target(url: URL): string | null {
   return `${base}${rest}${url.search}`;
 }
 
-const INDEX = `AI connector gateway for Color of Days, Time with Me, Almost and Discard.
-Add https://ai.joon.is-a.dev/<app>/mcp as a custom connector in your AI app.
-Apps: ${Object.keys(BACKENDS).join(", ")}
-`;
-
 export async function handle(req: Request, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(req.url);
-  if (url.pathname === "/" && req.method === "GET") {
-    return new Response(INDEX, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
-  }
+  // "/"는 public/index.html(안내 페이지, _routes.json이 함수에서 뺀다)
   const to = target(url);
   if (!to) return Response.json({ error: "not_found" }, { status: 404 });
 
