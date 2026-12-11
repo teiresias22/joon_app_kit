@@ -4,6 +4,8 @@
 // 사용자 토큰: restore_key.ts와 같은 방식 — admin.generateLink(magiclink, 메일 안 보냄)의 hashed_token을
 // anon 클라이언트로 verifyOtp해 세션을 받는다. JWT secret이 필요 없다. 이메일 없는 계정은 null(409).
 // 세션은 사용자별로 만료 2분 전까지 인스턴스 메모리에 둔다. 키를 해지하면 다음 요청부터 findKey에서 막힌다.
+// 같은 사용자의 링크를 새로 만들면 앞의 링크가 무효가 된다 — 그래서 같은 인스턴스의 동시 요청은 발급 하나를
+// 함께 기다리고(inflight), 다른 인스턴스와 겹쳐 verifyOtp가 실패하면 조금 기다렸다 새 링크로 다시 받는다.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { type AgentKey, type AgentStore, StoreError } from "./agent_api.ts";
 
@@ -11,8 +13,21 @@ type Cached = { token: string; expiresAt: number };
 
 export function supabaseAgentStore(url: string, serviceKey: string, anonKey: string): AgentStore {
   const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const cache = new Map<string, Cached>();
   let lastPrune = 0;
+
+  async function mint(userId: string): Promise<Cached | null> {
+    const { data: found, error: findError } = await admin.auth.admin.getUserById(userId);
+    if (findError) throw new StoreError(`getUserById: ${findError.status}`);
+    const email = found.user?.email;
+    if (!email) return null;
+    const { data: link, error: linkError } = await admin.auth.admin.generateLink({ type: "magiclink", email });
+    if (linkError) throw new StoreError(`generateLink: ${linkError.status}`);
+    const anon = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await anon.auth.verifyOtp({ token_hash: link.properties.hashed_token, type: "magiclink" });
+    if (error || !data.session) throw new StoreError(`verifyOtp: ${error?.status}`);
+    return { token: data.session.access_token, expiresAt: (data.session.expires_at ?? 0) * 1000 };
+  }
+  const tokens = userTokens(mint);
 
   return {
     async findKey(keyHash) {
@@ -53,22 +68,7 @@ export function supabaseAgentStore(url: string, serviceKey: string, anonKey: str
         .upsert({ key_id: keyId, idem_key: idemKey, status: res.status, body: res.body, created_at: new Date().toISOString() });
       if (error) throw new StoreError(`putIdempotent: ${error.code}`);
     },
-    async userToken(userId) {
-      const hit = cache.get(userId);
-      if (hit && hit.expiresAt - 120_000 > Date.now()) return hit.token;
-      const { data: found, error: findError } = await admin.auth.admin.getUserById(userId);
-      if (findError) throw new StoreError(`getUserById: ${findError.status}`);
-      const email = found.user?.email;
-      if (!email) return null;
-      const { data: link, error: linkError } = await admin.auth.admin.generateLink({ type: "magiclink", email });
-      if (linkError) throw new StoreError(`generateLink: ${linkError.status}`);
-      const anon = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
-      const { data, error } = await anon.auth.verifyOtp({ token_hash: link.properties.hashed_token, type: "magiclink" });
-      if (error || !data.session) throw new StoreError(`verifyOtp: ${error?.status}`);
-      const token = data.session.access_token;
-      cache.set(userId, { token, expiresAt: (data.session.expires_at ?? 0) * 1000 });
-      return token;
-    },
+    userToken: tokens.get,
   };
 }
 
@@ -78,4 +78,46 @@ export function userClient(url: string, anonKey: string, token: string): Supabas
     auth: { persistSession: false, autoRefreshToken: false },
     global: { headers: { Authorization: `Bearer ${token}` } },
   });
+}
+
+/**
+ * 사용자 토큰 캐시 — 만료 2분 전까지 재사용, 같은 사용자의 동시 발급은 하나로 합치고,
+ * 발급이 실패하면(다른 인스턴스가 링크를 무효로 만든 경우) 잠깐 쉬었다 retries번까지 다시 한다.
+ */
+export function userTokens(
+  mint: (userId: string) => Promise<Cached | null>,
+  opts: { retries?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
+) {
+  const retries = opts.retries ?? 2;
+  const sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const now = opts.now ?? Date.now;
+  const cache = new Map<string, Cached>();
+  const inflight = new Map<string, Promise<string | null>>();
+
+  async function fresh(userId: string): Promise<string | null> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const got = await mint(userId);
+        if (!got) return null;
+        cache.set(userId, got);
+        return got.token;
+      } catch (e) {
+        if (attempt >= retries) throw e;
+        await sleep(150 + Math.floor(Math.random() * 250) * (attempt + 1));
+      }
+    }
+  }
+
+  return {
+    get(userId: string): Promise<string | null> {
+      const hit = cache.get(userId);
+      if (hit && hit.expiresAt - 120_000 > now()) return Promise.resolve(hit.token);
+      let p = inflight.get(userId);
+      if (!p) {
+        p = fresh(userId).finally(() => inflight.delete(userId));
+        inflight.set(userId, p);
+      }
+      return p;
+    },
+  };
 }
