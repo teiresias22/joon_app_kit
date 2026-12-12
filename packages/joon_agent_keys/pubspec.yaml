@@ -1,6 +1,6 @@
 name: joon_agent_keys
 description: AI agent API key management screen (agent-api v1) for Joon's indie apps.
-version: 1.5.0
+version: 1.6.0
 publish_to: none
 
 environment:
@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  shared_preferences: ^2.3.3
 
 dev_dependencies:
   flutter_test:

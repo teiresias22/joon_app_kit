@@ -6,6 +6,8 @@
 /// Claude Code·Claude 데스크톱 앱 연결 안내, 키가 들어간 설정 복사 버튼을 보여 준다.
 /// v1.5.0부터 [AgentApprovalBackend]·[AgentApprovalStrings]를 넘기면 "연결 승인" — AI(OAuth) 승인 페이지의 코드를
 /// 앱에서 입력해 연결을 허락한다(서버 = deno/agent_oauth.sql). 목록의 kind 'oauth' 행이 그렇게 만든 연결이다.
+/// v1.6.0부터 OAuth 연결(주소만 넣고 앱에서 승인)이 기본 안내이고, 처음 들어오면 연결 안내 화면([AgentConnectorGuidePage])을
+/// 한 번 띄운다(앱바 도움말 버튼으로 다시 열 수 있음). 키 방식은 "고급" 아래로 접었다.
 /// 키 원문은 만든 직후 한 번만 보여 주고 어디에도 저장하지 않는다.
 library;
 

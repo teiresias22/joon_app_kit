@@ -1,10 +1,14 @@
 // 앱마다 다른 건 AgentKeysBackend(서버), AgentKeysStrings(문구), apiUrl, bodyBuilder뿐. 색은 Theme에서만 가져온다.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_approval.dart';
 import 'agent_connector.dart';
 import 'agent_key.dart';
+
+/// 연결 안내 화면을 이미 봤는지 — SharedPreferences 키.
+const agentGuideSeenKey = 'joon_agent_keys.guide_seen';
 
 class AgentKeysStrings {
   const AgentKeysStrings({
@@ -133,8 +137,40 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _approve(widget.initialApprovalCode),
       );
+    } else if (widget.connector != null) {
+      _showGuideOnce();
     }
   }
+
+  /// 처음 들어오면 연결 안내 화면을 한 번 띄운다(기기에 한 번 — 앱마다 저장소가 따로라 앱별로 한 번).
+  Future<void> _showGuideOnce() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(agentGuideSeenKey) ?? false) return;
+    await prefs.setBool(agentGuideSeenKey, true);
+    if (mounted) await _showGuide();
+  }
+
+  Future<void> _showGuide() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => ScaffoldMessenger(
+        child: Builder(
+          builder: (ctx) => AgentConnectorGuidePage(
+            connector: widget.connector!,
+            strings: widget.connectorStrings!,
+            copyLabel: s.copy,
+            onCopy: (text) async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (!ctx.mounted) return;
+              ScaffoldMessenger.of(ctx)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(SnackBar(content: Text(s.copied)));
+            },
+          ),
+        ),
+      ),
+    ),
+  );
 
   // 대화상자가 모달이라 _busy(버튼의 스피너)는 켜지 않는다
   Future<void> _approve([String? code]) async {
@@ -288,30 +324,42 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
                   onCopy: _copy,
                 ),
                 const SizedBox(height: 4),
-                AgentConnectorGuide(strings: widget.connectorStrings!),
-                if (widget.apiUrl != null)
-                  Theme(
-                    data: Theme.of(
-                      context,
-                    ).copyWith(dividerColor: Colors.transparent),
-                    child: ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.code_rounded),
-                      title: Text(
-                        widget.connectorStrings!.advancedTitle,
-                        style: Theme.of(context).textTheme.titleSmall,
+                AgentConnectorGuide(
+                  connector: c,
+                  strings: widget.connectorStrings!,
+                  copyLabel: s.copy,
+                  onCopy: _copy,
+                ),
+                Theme(
+                  data: Theme.of(
+                    context,
+                  ).copyWith(dividerColor: Colors.transparent),
+                  child: ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.code_rounded),
+                    title: Text(
+                      widget.connectorStrings!.advancedTitle,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AgentSteps(
+                        title: widget.connectorStrings!.desktopTitle,
+                        steps: widget.connectorStrings!.desktopSteps,
                       ),
-                      children: [
+                      if (widget.apiUrl != null) ...[
+                        const SizedBox(height: 12),
                         _ApiUrl(
                           label: s.apiUrlLabel,
                           url: widget.apiUrl!,
                           copyLabel: s.copy,
                           onCopy: _copy,
                         ),
-                        const SizedBox(height: 8),
                       ],
-                    ),
+                      const SizedBox(height: 8),
+                    ],
                   ),
+                ),
               ] else if (widget.apiUrl != null) ...[
                 const SizedBox(height: 16),
                 _ApiUrl(
@@ -341,7 +389,18 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
       },
     );
     return Scaffold(
-      appBar: AppBar(title: Text(s.title)),
+      appBar: AppBar(
+        title: Text(s.title),
+        actions: [
+          if (widget.connectorStrings case final cs?)
+            IconButton(
+              key: const Key('agent-guide-button'),
+              tooltip: cs.guideShow,
+              icon: const Icon(Icons.help_outline_rounded),
+              onPressed: _showGuide,
+            ),
+        ],
+      ),
       body: widget.bodyBuilder?.call(body) ?? body,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _busy ? null : _create,

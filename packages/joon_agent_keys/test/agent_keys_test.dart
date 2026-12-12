@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:joon_agent_keys/joon_agent_keys.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Fake implements AgentKeysBackend {
   final keys = <AgentKey>[];
@@ -80,6 +81,10 @@ Widget _app(AgentKeysBackend b) => MaterialApp(
 );
 
 void main() {
+  setUp(
+    () => SharedPreferences.setMockInitialValues({agentGuideSeenKey: true}),
+  );
+
   test('parseCreatedKey: 배열·객체', () {
     expect(
       parseCreatedKey([
@@ -191,12 +196,27 @@ void main() {
     expect(_sel('https://x/agent-api'), findsNothing); // 고급 아래 접힘
     await t.tap(find.text('how'));
     await t.pumpAndSettle();
+    expect(find.text('app step two'), findsOneWidget);
     expect(find.text('code step two'), findsOneWidget);
     expect(find.text('2.'), findsWidgets);
-    expect(find.text('desk step one'), findsOneWidget);
+    expect(find.text('· tip one'), findsOneWidget);
+    expect(find.text('desk step one'), findsNothing); // 키 방식은 고급 아래
+    await t.tap(find.byTooltip('copy').at(1)); // OAuth용 Claude Code 명령
+    await t.pump();
+    expect(
+      copied.last,
+      'claude mcp add --transport http cod https://ai.example/cod/mcp',
+    );
+    await t.scrollUntilVisible(
+      find.text('adv'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await t.tap(find.text('adv'));
     await t.pumpAndSettle();
+    expect(find.text('desk step one'), findsOneWidget);
     expect(_sel('https://x/agent-api'), findsOneWidget);
+    copied.clear();
 
     await t.tap(find.text('new'));
     await t.pumpAndSettle();
@@ -211,6 +231,54 @@ void main() {
     expect(copied.first, contains('Bearer cod_SECRET'));
     expect(copied.first, startsWith('claude mcp add --transport http cod '));
     expect(copied.last, contains('"AUTH_HEADER": "Bearer cod_SECRET"'));
+  });
+
+  Widget guideApp() => MaterialApp(
+    home: AgentKeysScreen(
+      backend: _Fake(),
+      strings: _s,
+      connector: const AgentConnector(
+        name: 'cod',
+        url: 'https://ai.example/cod/mcp',
+      ),
+      connectorStrings: _cs,
+    ),
+  );
+
+  testWidgets('처음 들어오면 안내 화면 한 번, 도움말 버튼으로 다시', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    await t.pumpWidget(guideApp());
+    await t.pumpAndSettle();
+    expect(find.text('guide-title'), findsOneWidget);
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('add connector'), findsOneWidget);
+    expect(find.text('Approve'), findsOneWidget);
+    expect(_sel('https://ai.example/cod/mcp'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.text('start'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(AgentConnectorGuidePage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await t.tap(find.text('start'));
+    await t.pumpAndSettle();
+    expect(find.text('guide-title'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(agentGuideSeenKey), isTrue);
+
+    // 다시 들어오면 안 뜬다
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(guideApp());
+    await t.pumpAndSettle();
+    expect(find.text('guide-title'), findsNothing);
+
+    await t.tap(find.byTooltip('show-guide'));
+    await t.pumpAndSettle();
+    expect(find.text('guide-title'), findsOneWidget);
   });
 
   test('알려진 AI 주소·hint → 예외', () {
@@ -374,9 +442,16 @@ const _cs = AgentConnectorStrings(
   codeSteps: 'code step one\ncode step two',
   desktopTitle: 'desk',
   desktopSteps: 'desk step one\ndesk step two',
-  webNote: 'soon',
+  appTitle: 'app',
+  appSteps: 'app step one\napp step two',
+  tips: 'tip one\ntip two',
   copyCodeCommand: 'copy-code',
   copyDesktopConfig: 'copy-desk',
   copyHint: 'hint-copy',
   advancedTitle: 'adv',
+  guideTitle: 'guide-title',
+  guideIntro: 'guide-intro',
+  guideSteps: 'Copy|copy the url\nAdd|add connector\nApprove',
+  guideDone: 'start',
+  guideShow: 'show-guide',
 );
