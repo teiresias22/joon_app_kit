@@ -13,8 +13,8 @@ import { authorizePage, errorPage, pickLang } from "./authorize_page.ts";
 export const APPS: Record<string, { backend: string; title: string; oauth?: boolean }> = {
   colorofdays: { backend: "https://uvonbpeniprufdpmbhse.supabase.co/functions/v1/agent-api", title: "Color of Days", oauth: true },
   "time-with-me": { backend: "https://piwlnsqjnwpecinqelkz.supabase.co/functions/v1/agent-api", title: "Time with Me", oauth: true },
-  almost: { backend: "https://br-green-star-b324gsmm-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Almost" },
-  discard: { backend: "https://br-small-waterfall-b3eh932y-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Discard" },
+  almost: { backend: "https://br-green-star-b324gsmm-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Almost", oauth: true },
+  discard: { backend: "https://br-small-waterfall-b3eh932y-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Discard", oauth: true },
 };
 /** 호환용(테스트·문서) — 앱 → 함수 주소. */
 export const BACKENDS: Record<string, string> = Object.fromEntries(Object.entries(APPS).map(([k, v]) => [k, v.backend]));
