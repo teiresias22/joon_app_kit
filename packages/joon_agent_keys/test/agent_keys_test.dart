@@ -73,6 +73,22 @@ final _s = AgentKeysStrings(
   failed: 'err',
 );
 
+/// 목록을 내려 [text]가 든 복사 칸을 찾고 그 칸의 복사 버튼을 누른다.
+Future<void> _tapCopyOf(WidgetTester t, String text) async {
+  await t.scrollUntilVisible(
+    _sel(text),
+    200,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await t.pumpAndSettle();
+  await t.tap(
+    find.descendant(
+      of: find.ancestor(of: _sel(text), matching: find.byType(AgentCopyBox)),
+      matching: find.byTooltip('copy'),
+    ),
+  );
+}
+
 Finder _sel(String s) =>
     find.byWidgetPredicate((w) => w is SelectableText && w.data == s);
 
@@ -194,24 +210,45 @@ void main() {
     expect(_sel('https://ai.example/cod/mcp'), findsOneWidget);
     expect(find.text('curl-label'), findsNothing);
     expect(_sel('https://x/agent-api'), findsNothing); // 고급 아래 접힘
-    await t.tap(find.text('how'));
+    await t.tap(find.text('How to connect an AI'));
     await t.pumpAndSettle();
-    expect(find.text('app step two'), findsOneWidget);
-    expect(find.text('code step two'), findsOneWidget);
-    expect(find.text('2.'), findsWidgets);
-    expect(find.text('· tip one'), findsOneWidget);
+    // 기본은 Claude — 웹·앱 묶음과 Claude Code 묶음
+    expect(find.text('Claude web and desktop app'), findsOneWidget);
+    expect(find.text('Claude Code (terminal)'), findsOneWidget);
+    expect(
+      find.textContaining("'Approve connection'"),
+      findsWidgets,
+    ); // 승인 버튼 이름(없으면 내장 문구)
+    expect(
+      find.text('· The Claude Free plan allows one custom connector'),
+      findsOneWidget,
+    );
     expect(find.text('desk step one'), findsNothing); // 키 방식은 고급 아래
-    await t.tap(find.byTooltip('copy').at(1)); // OAuth용 Claude Code 명령
+    await _tapCopyOf(
+      t,
+      'claude mcp add --transport http cod https://ai.example/cod/mcp',
+    ); // OAuth용 Claude Code 명령
     await t.pump();
     expect(
       copied.last,
       'claude mcp add --transport http cod https://ai.example/cod/mcp',
     );
-    await t.scrollUntilVisible(
-      find.text('adv'),
-      200,
-      scrollable: find.byType(Scrollable).first,
+    // 칩으로 Muse 설명서 — 채팅에 보낼 문장을 복사
+    await t.ensureVisible(find.byKey(const Key('agent-client-chip-muse')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('agent-client-chip-muse')));
+    await t.pumpAndSettle();
+    expect(find.text('Claude Code (terminal)'), findsNothing);
+    expect(find.text('Send the request'), findsOneWidget);
+    await _tapCopyOf(t, musePrompt('cod', 'https://ai.example/cod/mcp'));
+    await t.pump();
+    expect(copied.last, contains('URL: https://ai.example/cod/mcp'));
+    expect(
+      (await SharedPreferences.getInstance()).getString(agentClientKey),
+      'muse',
     );
+    await t.ensureVisible(find.text('adv'));
+    await t.pumpAndSettle();
     await t.tap(find.text('adv'));
     await t.pumpAndSettle();
     expect(find.text('desk step one'), findsOneWidget);
@@ -245,17 +282,51 @@ void main() {
     ),
   );
 
-  testWidgets('처음 들어오면 안내 화면 한 번, 도움말 버튼으로 다시', (t) async {
+  testWidgets('처음 들어오면 어떤 AI인지 묻고 그 설명서로, 도움말 버튼으로 다시', (t) async {
     SharedPreferences.setMockInitialValues({});
     await t.pumpWidget(guideApp());
     await t.pumpAndSettle();
-    expect(find.text('guide-title'), findsOneWidget);
-    expect(find.text('Copy'), findsOneWidget);
-    expect(find.text('add connector'), findsOneWidget);
-    expect(find.text('Approve'), findsOneWidget);
+    expect(find.text('Which AI do you want to connect?'), findsOneWidget);
+    for (final c in AgentClient.values) {
+      expect(find.byKey(Key('agent-client-${c.name}')), findsOneWidget);
+    }
+    await t.tap(find.byKey(const Key('agent-client-chatgpt')));
+    await t.pumpAndSettle();
+    expect(find.text('Open plugins'), findsOneWidget);
     expect(_sel('https://ai.example/cod/mcp'), findsOneWidget);
     await t.scrollUntilVisible(
       find.text('start'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(AgentClientGuidePage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await t.tap(find.text('start'));
+    await t.pumpAndSettle();
+    // 설명서에서 확인 → 고르는 화면까지 같이 닫힌다
+    expect(find.text('Which AI do you want to connect?'), findsNothing);
+    expect(find.text('Open plugins'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(agentGuideSeenKey), isTrue);
+    expect(prefs.getString(agentClientKey), 'chatgpt');
+
+    // 다시 들어오면 안 뜨고, 목록의 안내는 고른 AI(ChatGPT)를 먼저 보여 준다
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(guideApp());
+    await t.pumpAndSettle();
+    expect(find.text('Which AI do you want to connect?'), findsNothing);
+    await t.tap(find.text('How to connect an AI'));
+    await t.pumpAndSettle();
+    expect(find.text('Open plugins'), findsOneWidget);
+
+    await t.tap(find.byTooltip('show-guide'));
+    await t.pumpAndSettle();
+    expect(find.text('Which AI do you want to connect?'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.byKey(const Key('agent-guide-later')),
       200,
       scrollable: find
           .descendant(
@@ -264,21 +335,41 @@ void main() {
           )
           .first,
     );
-    await t.tap(find.text('start'));
+    await t.tap(find.byKey(const Key('agent-guide-later')));
     await t.pumpAndSettle();
-    expect(find.text('guide-title'), findsNothing);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool(agentGuideSeenKey), isTrue);
+    expect(find.text('Which AI do you want to connect?'), findsNothing);
+  });
 
-    // 다시 들어오면 안 뜬다
-    await t.pumpWidget(const SizedBox());
-    await t.pumpWidget(guideApp());
-    await t.pumpAndSettle();
-    expect(find.text('guide-title'), findsNothing);
-
-    await t.tap(find.byTooltip('show-guide'));
-    await t.pumpAndSettle();
-    expect(find.text('guide-title'), findsOneWidget);
+  test('설명서 문구 — 5개 언어, 모든 AI, 승인 버튼 이름·커넥터가 들어간다', () {
+    for (final lang in ['ko', 'en', 'es', 'ja', 'zh', 'fr']) {
+      final t = AgentGuideText.forLanguage(lang);
+      for (final c in AgentClient.values) {
+        final g = t.guide(
+          c,
+          approve: 'APPROVE',
+          name: 'cod',
+          url: 'https://u/mcp',
+        );
+        expect(g.sections, isNotEmpty, reason: '$lang $c');
+        final all = g.sections.expand((s) => s.steps);
+        expect(
+          all.any((s) => s.body.contains('APPROVE')),
+          isTrue,
+          reason: '$lang $c',
+        );
+      }
+      final gem = t.guide(
+        AgentClient.gemini,
+        approve: 'A',
+        name: 'cod',
+        url: 'https://u/mcp',
+      );
+      expect(
+        gem.sections.expand((s) => s.steps).map((s) => s.copy),
+        contains('gemini mcp add -s user --transport http cod https://u/mcp'),
+      );
+    }
+    expect(AgentGuideText.forLanguage('fr').howTo, 'How to connect an AI');
   });
 
   test('알려진 AI 주소·hint → 예외', () {
@@ -437,21 +528,12 @@ final _as = AgentApprovalStrings(
 
 const _cs = AgentConnectorStrings(
   urlLabel: 'connector',
-  howToTitle: 'how',
-  codeTitle: 'code',
-  codeSteps: 'code step one\ncode step two',
   desktopTitle: 'desk',
   desktopSteps: 'desk step one\ndesk step two',
-  appTitle: 'app',
-  appSteps: 'app step one\napp step two',
-  tips: 'tip one\ntip two',
   copyCodeCommand: 'copy-code',
   copyDesktopConfig: 'copy-desk',
   copyHint: 'hint-copy',
   advancedTitle: 'adv',
-  guideTitle: 'guide-title',
-  guideIntro: 'guide-intro',
-  guideSteps: 'Copy|copy the url\nAdd|add connector\nApprove',
   guideDone: 'start',
   guideShow: 'show-guide',
 );

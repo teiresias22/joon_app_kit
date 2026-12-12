@@ -5,10 +5,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_approval.dart';
 import 'agent_connector.dart';
+import 'agent_clients.dart';
 import 'agent_key.dart';
 
 /// 연결 안내 화면을 이미 봤는지 — SharedPreferences 키.
 const agentGuideSeenKey = 'joon_agent_keys.guide_seen';
+
+/// 연결 안내에서 고른 AI(AgentClient.name) — 다음에 들어와도 그 AI 설명서를 먼저 보여 준다.
+const agentClientKey = 'joon_agent_keys.client';
 
 class AgentKeysStrings {
   const AgentKeysStrings({
@@ -128,6 +132,9 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
   late Future<List<AgentKey>> _keys = widget.backend.list();
   bool _busy = false;
 
+  /// 연결 안내에서 고른 AI — 기기에 기억한다(기본 Claude).
+  AgentClient _client = AgentClient.claude;
+
   AgentKeysStrings get s => widget.strings;
 
   @override
@@ -143,12 +150,29 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
   }
 
   /// 처음 들어오면 연결 안내 화면을 한 번 띄운다(기기에 한 번 — 앱마다 저장소가 따로라 앱별로 한 번).
+  /// 전에 고른 AI도 여기서 읽어 칩에 반영한다.
   Future<void> _showGuideOnce() async {
     final prefs = await SharedPreferences.getInstance();
+    final saved = AgentClient.byName(prefs.getString(agentClientKey));
+    if (saved != null && mounted) setState(() => _client = saved);
     if (prefs.getBool(agentGuideSeenKey) ?? false) return;
     await prefs.setBool(agentGuideSeenKey, true);
     if (mounted) await _showGuide();
   }
+
+  Future<void> _selectClient(AgentClient c) async {
+    setState(() => _client = c);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(agentClientKey, c.name);
+  }
+
+  AgentGuideContext _guideContext(void Function(String) onCopy) =>
+      AgentGuideContext(
+        connector: widget.connector!,
+        approveLabel: widget.approvalStrings?.approveConnection,
+        copyLabel: s.copy,
+        onCopy: onCopy,
+      );
 
   Future<void> _showGuide() => Navigator.of(context).push<void>(
     MaterialPageRoute(
@@ -156,16 +180,16 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
       builder: (_) => ScaffoldMessenger(
         child: Builder(
           builder: (ctx) => AgentConnectorGuidePage(
-            connector: widget.connector!,
-            strings: widget.connectorStrings!,
-            copyLabel: s.copy,
-            onCopy: (text) async {
+            guide: _guideContext((text) async {
               await Clipboard.setData(ClipboardData(text: text));
               if (!ctx.mounted) return;
               ScaffoldMessenger.of(ctx)
                 ..hideCurrentSnackBar()
                 ..showSnackBar(SnackBar(content: Text(s.copied)));
-            },
+            }),
+            strings: widget.connectorStrings!,
+            selected: _client,
+            onSelect: _selectClient,
           ),
         ),
       ),
@@ -325,10 +349,9 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
                 ),
                 const SizedBox(height: 4),
                 AgentConnectorGuide(
-                  connector: c,
-                  strings: widget.connectorStrings!,
-                  copyLabel: s.copy,
-                  onCopy: _copy,
+                  guide: _guideContext(_copy),
+                  selected: _client,
+                  onSelect: _selectClient,
                 ),
                 Theme(
                   data: Theme.of(
