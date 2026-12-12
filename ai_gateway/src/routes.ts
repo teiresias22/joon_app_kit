@@ -12,7 +12,7 @@ import { authorizePage, errorPage, pickLang } from "./authorize_page.ts";
 /** oauth: 앱 함수에 OAuth(agent_oauth.ts)와 마이그레이션이 배포됐는가 — 아니면 발견 문서·승인 페이지·401 안내를 내지 않는다. */
 export const APPS: Record<string, { backend: string; title: string; oauth?: boolean }> = {
   colorofdays: { backend: "https://uvonbpeniprufdpmbhse.supabase.co/functions/v1/agent-api", title: "Color of Days", oauth: true },
-  "time-with-me": { backend: "https://piwlnsqjnwpecinqelkz.supabase.co/functions/v1/agent-api", title: "Time with Me" },
+  "time-with-me": { backend: "https://piwlnsqjnwpecinqelkz.supabase.co/functions/v1/agent-api", title: "Time with Me", oauth: true },
   almost: { backend: "https://br-green-star-b324gsmm-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Almost" },
   discard: { backend: "https://br-small-waterfall-b3eh932y-agentapi.compute.c-4.ap-southeast-1.aws.neon.tech", title: "Discard" },
 };
