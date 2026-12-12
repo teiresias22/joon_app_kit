@@ -2,8 +2,11 @@
 ///
 /// 서버 = joon_app_kit/deno/agent_api_keys.sql(테이블 agent_api_keys, RPC create_agent_key·revoke_agent_key).
 /// 앱이 할 일: [AgentKeysBackend]를 자기 백엔드(Supabase·Neon Data API)로 구현하고, 문구([AgentKeysStrings])와
-/// 함수 주소를 넘긴다. 키 원문은 만든 직후 한 번만 보여 주고 어디에도 저장하지 않는다.
+/// 함수 주소를 넘긴다. v1.4.0부터 [AgentConnector]·[AgentConnectorStrings]를 넘기면 원격 MCP 커넥터 주소와
+/// Claude Code·Claude 데스크톱 앱 연결 안내, 키가 들어간 설정 복사 버튼을 보여 준다.
+/// 키 원문은 만든 직후 한 번만 보여 주고 어디에도 저장하지 않는다.
 library;
 
+export 'src/agent_connector.dart';
 export 'src/agent_key.dart';
 export 'src/agent_keys_screen.dart';
