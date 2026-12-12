@@ -7,9 +7,10 @@ class AgentKey {
     required this.createdAt,
     this.lastUsedAt,
     this.revokedAt,
+    this.kind = 'manual',
   });
 
-  /// `agent_api_keys` 행(select id,name,scopes,last_used_at,revoked_at,created_at).
+  /// `agent_api_keys` 행(select id,name,scopes,last_used_at,revoked_at,created_at[,kind]).
   factory AgentKey.fromJson(Map<String, dynamic> j) => AgentKey(
     id: j['id'] as String,
     name: j['name'] as String,
@@ -17,6 +18,7 @@ class AgentKey {
     createdAt: DateTime.parse(j['created_at'] as String),
     lastUsedAt: _dt(j['last_used_at']),
     revokedAt: _dt(j['revoked_at']),
+    kind: (j['kind'] as String?) ?? 'manual',
   );
 
   final String id;
@@ -26,8 +28,12 @@ class AgentKey {
   final DateTime? lastUsedAt;
   final DateTime? revokedAt;
 
+  /// 'manual'(앱에서 만든 키) 또는 'oauth'(AI 승인 페이지로 연결 — 이름 = AI 이름).
+  final String kind;
+
   bool get active => revokedAt == null;
   bool get canWrite => scopes.contains('write');
+  bool get oauth => kind == 'oauth';
 }
 
 DateTime? _dt(Object? v) => v == null ? null : DateTime.parse(v as String);

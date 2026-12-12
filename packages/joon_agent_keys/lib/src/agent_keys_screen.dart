@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'agent_approval.dart';
 import 'agent_connector.dart';
 import 'agent_key.dart';
 
@@ -82,10 +83,17 @@ class AgentKeysScreen extends StatefulWidget {
     this.apiUrl,
     this.connector,
     this.connectorStrings,
+    this.approval,
+    this.approvalStrings,
+    this.initialApprovalCode,
     this.bodyBuilder,
   }) : assert(
          (connector == null) == (connectorStrings == null),
          'connector와 connectorStrings는 같이 넘긴다',
+       ),
+       assert(
+         (approval == null) == (approvalStrings == null),
+         'approval과 approvalStrings는 같이 넘긴다',
        );
 
   final AgentKeysBackend backend;
@@ -97,6 +105,13 @@ class AgentKeysScreen extends StatefulWidget {
   /// 원격 MCP 커넥터(v1.4.0). 있으면 커넥터 주소·연결 안내·키가 들어간 설정 복사 버튼을 보여 준다.
   final AgentConnector? connector;
   final AgentConnectorStrings? connectorStrings;
+
+  /// OAuth 연결 승인(v1.5.0). 있으면 "연결 승인" 버튼 — AI 승인 페이지의 코드를 넣어 연결을 허락한다.
+  final AgentApprovalBackend? approval;
+  final AgentApprovalStrings? approvalStrings;
+
+  /// 딥링크로 들어온 승인 코드 — 화면이 열리면 바로 승인 흐름을 시작한다.
+  final String? initialApprovalCode;
 
   /// 본문을 감싼다 — 예: 태블릿에서 폭을 제한하는 앱 공용 위젯.
   final Widget Function(Widget body)? bodyBuilder;
@@ -110,6 +125,34 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
   bool _busy = false;
 
   AgentKeysStrings get s => widget.strings;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.approval != null && widget.initialApprovalCode != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _approve(widget.initialApprovalCode),
+      );
+    }
+  }
+
+  // 대화상자가 모달이라 _busy(버튼의 스피너)는 켜지 않는다
+  Future<void> _approve([String? code]) async {
+    final msg = await runAgentApproval(
+      context,
+      backend: widget.approval!,
+      strings: widget.approvalStrings!,
+      allowWrite: s.allowWrite,
+      allowWriteHint: s.allowWriteHint,
+      cancel: s.cancel,
+      limitReached: s.limitReached,
+      failed: s.failed,
+      initialCode: code,
+    );
+    if (!mounted || msg == null) return;
+    _say(msg);
+    _reload();
+  }
 
   void _reload() => setState(() {
     _keys = widget.backend.list();
@@ -227,6 +270,15 @@ class _AgentKeysScreenState extends State<AgentKeysScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
             children: [
               Text(s.intro, style: Theme.of(context).textTheme.bodyMedium),
+              if (widget.approvalStrings case final a?) ...[
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                  key: const Key('agent-approve-button'),
+                  onPressed: _busy ? null : _approve,
+                  icon: const Icon(Icons.verified_user_outlined),
+                  label: Text(a.approveConnection),
+                ),
+              ],
               if (widget.connector case final c?) ...[
                 const SizedBox(height: 16),
                 _ApiUrl(
@@ -377,7 +429,11 @@ class _KeyTile extends StatelessWidget {
         : strings.lastUsed(loc.formatMediumDate(k.lastUsedAt!.toLocal()));
     final tile = ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: Icon(k.active ? Icons.key_rounded : Icons.key_off_rounded),
+      leading: Icon(
+        k.oauth
+            ? (k.active ? Icons.link_rounded : Icons.link_off_rounded)
+            : (k.active ? Icons.key_rounded : Icons.key_off_rounded),
+      ),
       title: Text(k.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         k.active ? '$scope · $used' : '$scope · ${strings.revoked}',

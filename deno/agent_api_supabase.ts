@@ -72,6 +72,16 @@ export function supabaseAgentStore(url: string, serviceKey: string, anonKey: str
   };
 }
 
+/** OAuth(agent_oauth.ts)의 SQL 함수 호출 — 서비스 롤. 테이블 반환 함수는 행 배열, void는 빈 배열. */
+export function supabaseOAuthRpc(url: string, serviceKey: string) {
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  return async (fn: string, args: Record<string, unknown>): Promise<Record<string, unknown>[]> => {
+    const { data, error } = await admin.rpc(fn, args);
+    if (error) throw new StoreError(`${fn}: ${error.code}`);
+    return Array.isArray(data) ? data : data == null ? [] : [data];
+  };
+}
+
 /** 사용자 토큰으로 PostgREST를 부르는 클라이언트 — RLS가 그대로 걸린다. */
 export function userClient(url: string, anonKey: string, token: string): SupabaseClient {
   return createClient(url, anonKey, {

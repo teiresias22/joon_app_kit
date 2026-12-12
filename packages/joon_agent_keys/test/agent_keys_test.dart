@@ -114,7 +114,12 @@ void main() {
     await t.tap(find.text('revoke'));
     await t.pumpAndSettle();
     expect(find.text('bye Claude'), findsOneWidget);
-    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('revoke')));
+    await t.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('revoke'),
+      ),
+    );
     await t.pumpAndSettle();
     expect(find.text('RW · revoked'), findsOneWidget);
   });
@@ -133,7 +138,10 @@ void main() {
   });
 
   test('AgentConnector: Claude Code 명령·데스크톱 설정에 키가 들어간다', () {
-    const c = AgentConnector(name: 'almost', url: 'https://ai.example/almost/mcp');
+    const c = AgentConnector(
+      name: 'almost',
+      url: 'https://ai.example/almost/mcp',
+    );
     expect(
       c.claudeCodeCommand('alm_K'),
       'claude mcp add --transport http almost https://ai.example/almost/mcp '
@@ -154,20 +162,29 @@ void main() {
 
   testWidgets('커넥터: 주소·안내, REST 주소는 접고, 만든 직후 설정 복사', (t) async {
     final copied = <String>[];
-    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
-      return null;
-    });
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData')
+          copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      },
+    );
     final b = _Fake();
-    await t.pumpWidget(MaterialApp(
-      home: AgentKeysScreen(
-        backend: b,
-        strings: _s,
-        apiUrl: 'https://x/agent-api',
-        connector: const AgentConnector(name: 'cod', url: 'https://ai.example/cod/mcp'),
-        connectorStrings: _cs,
+    await t.pumpWidget(
+      MaterialApp(
+        home: AgentKeysScreen(
+          backend: b,
+          strings: _s,
+          apiUrl: 'https://x/agent-api',
+          connector: const AgentConnector(
+            name: 'cod',
+            url: 'https://ai.example/cod/mcp',
+          ),
+          connectorStrings: _cs,
+        ),
       ),
-    ));
+    );
     await t.pumpAndSettle();
     expect(_sel('https://ai.example/cod/mcp'), findsOneWidget);
     expect(find.text('curl-label'), findsNothing);
@@ -195,7 +212,160 @@ void main() {
     expect(copied.first, startsWith('claude mcp add --transport http cod '));
     expect(copied.last, contains('"AUTH_HEADER": "Bearer cod_SECRET"'));
   });
+
+  test('알려진 AI 주소·hint → 예외', () {
+    expect(isKnownAgentHost('claude.ai'), isTrue);
+    expect(isKnownAgentHost('127.0.0.1:33418'), isTrue);
+    expect(isKnownAgentHost('api.chatgpt.com'), isTrue);
+    expect(isKnownAgentHost('claude.ai.evil.example'), isFalse);
+    expect(isKnownAgentHost('evilclaude.ai'), isFalse);
+    expect(
+      AgentApprovalException.fromHint('attempts')?.error,
+      AgentApprovalError.attempts,
+    );
+    expect(AgentApprovalException.fromHint('x'), isNull);
+    expect(
+      AgentKey.fromJson({
+        'id': 'a',
+        'name': 'Claude',
+        'scopes': ['read'],
+        'created_at': '2026-12-12T00:00:00Z',
+        'kind': 'oauth',
+      }).oauth,
+      isTrue,
+    );
+  });
+
+  Widget approvalApp(_Approval a, {String? code}) => MaterialApp(
+    home: AgentKeysScreen(
+      backend: _Fake(),
+      strings: _s,
+      approval: a,
+      approvalStrings: _as,
+      initialApprovalCode: code,
+    ),
+  );
+
+  testWidgets('연결 승인: 코드 → 요청 확인 → "내가 시작" 체크 뒤에만 승인, 쓰기 끄기', (t) async {
+    final a = _Approval()
+      ..request = const AgentRequest(
+        clientName: 'Claude',
+        redirectHost: 'claude.ai',
+        scopes: ['read', 'write'],
+      );
+    await t.pumpWidget(approvalApp(a));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('agent-approve-button')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('agent-approval-code')), 'kq7m-4tz');
+    await t.pump();
+    expect(
+      t
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'next'))
+          .onPressed,
+      isNull,
+    ); // 7자리
+    await t.enterText(
+      find.byKey(const Key('agent-approval-code')),
+      'kq7m-4tzp',
+    );
+    await t.pump();
+    await t.tap(find.text('next'));
+    await t.pumpAndSettle();
+    expect(a.found, 'KQ7M4TZP');
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('claude.ai'), findsOneWidget);
+    expect(find.byKey(const Key('agent-approval-warning')), findsNothing);
+    final approve = find.widgetWithText(FilledButton, 'ok');
+    expect(t.widget<FilledButton>(approve).onPressed, isNull);
+    await t.tap(find.text('write')); // 쓰기 끄기
+    await t.tap(find.byKey(const Key('agent-approval-mine')));
+    await t.pumpAndSettle();
+    await t.tap(approve);
+    await t.pumpAndSettle();
+    expect(a.approved, ('KQ7M4TZP', false));
+    expect(find.text('approved!'), findsOneWidget);
+  });
+
+  testWidgets('모르는 주소면 경고, 거절·없는 코드·오답 한도 안내', (t) async {
+    final a = _Approval()
+      ..request = const AgentRequest(
+        clientName: 'Claude',
+        redirectHost: 'claude-ai.example',
+        scopes: ['read'],
+      );
+    await t.pumpWidget(approvalApp(a, code: 'ABCD2345'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('agent-approval-warning')), findsOneWidget);
+    expect(find.text('unknown claude-ai.example'), findsOneWidget);
+    expect(find.text('write'), findsNothing); // 읽기만 요청
+    await t.tap(find.text('no'));
+    await t.pumpAndSettle();
+    expect(a.denied, 'ABCD2345');
+    expect(find.text('denied!'), findsOneWidget);
+
+    a.request = null;
+    await t.tap(find.byKey(const Key('agent-approve-button')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('agent-approval-code')), 'ABCD2345');
+    await t.pump();
+    await t.tap(find.text('next'));
+    await t.pumpAndSettle();
+    expect(find.text('nf'), findsOneWidget);
+
+    a.error = const AgentApprovalException(AgentApprovalError.attempts);
+    await t.tap(find.byKey(const Key('agent-approve-button')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('agent-approval-code')), 'ABCD2345');
+    await t.pump();
+    await t.tap(find.text('next'));
+    await t.pumpAndSettle();
+    expect(find.text('slow'), findsOneWidget);
+  });
 }
+
+class _Approval implements AgentApprovalBackend {
+  AgentRequest? request;
+  Object? error;
+  String? found;
+  (String, bool)? approved;
+  String? denied;
+
+  @override
+  Future<AgentRequest?> find(String code) async {
+    if (error case final e?) throw e;
+    found = code;
+    return request;
+  }
+
+  @override
+  Future<void> approve(String code, {required bool allowWrite}) async =>
+      approved = (code, allowWrite);
+
+  @override
+  Future<void> deny(String code) async => denied = code;
+}
+
+final _as = AgentApprovalStrings(
+  approveConnection: 'approve-conn',
+  codeTitle: 'code-title',
+  codeBody: 'code-body',
+  codeLabel: 'code',
+  next: 'next',
+  notFound: 'nf',
+  tooManyAttempts: 'slow',
+  requestTitle: 'connect?',
+  requestBody: 'body',
+  clientLabel: 'AI',
+  redirectLabel: 'to',
+  unknownHost: (h) => 'unknown $h',
+  confirmMine: 'mine',
+  approve: 'ok',
+  deny: 'no',
+  approved: 'approved!',
+  denied: 'denied!',
+  accountNotSupported: 'acct',
+);
 
 const _cs = AgentConnectorStrings(
   urlLabel: 'connector',

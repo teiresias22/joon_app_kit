@@ -5,6 +5,19 @@ import { type AgentKey, type AgentStore } from "./agent_api.ts";
 
 export type SqlTag = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Record<string, unknown>[]>;
 
+/** @neondatabase/serverless의 sql.query(text, params) — 이름이 정해진 SQL 함수만 부르므로 문자열 조합이 안전하다. */
+export type SqlQuery = (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>;
+
+/** OAuth(agent_oauth.ts)의 SQL 함수 호출 — DB 소유자 역할. */
+export function neonOAuthRpc(query: SqlQuery) {
+  return (fn: string, args: Record<string, unknown>): Promise<Record<string, unknown>[]> => {
+    if (!/^agent_oauth_[a-z_]+$/.test(fn)) throw new Error(`not an oauth function: ${fn}`);
+    const keys = Object.keys(args);
+    if (!keys.every((k) => /^p_[a-z_]+$/.test(k))) throw new Error("bad argument name");
+    return query(`select * from ${fn}(${keys.map((k, i) => `${k} => $${i + 1}`).join(", ")})`, Object.values(args));
+  };
+}
+
 export function neonAgentStore(sql: SqlTag, userToken: (uid: string) => Promise<string | null>): AgentStore {
   let lastPrune = 0;
   return {
