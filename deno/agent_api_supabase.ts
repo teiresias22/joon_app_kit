@@ -7,7 +7,7 @@
 // 같은 사용자의 링크를 새로 만들면 앞의 링크가 무효가 된다 — 그래서 같은 인스턴스의 동시 요청은 발급 하나를
 // 함께 기다리고(inflight), 다른 인스턴스와 겹쳐 verifyOtp가 실패하면 조금 기다렸다 새 링크로 다시 받는다.
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { type AgentKey, type AgentStore, StoreError } from "./agent_api.ts";
+import { type AgentKey, type AgentStore, PENDING_STALE_MS, StoreError } from "./agent_api.ts";
 
 type Cached = { token: string; expiresAt: number };
 
@@ -57,10 +57,51 @@ export function supabaseAgentStore(url: string, serviceKey: string, anonKey: str
         .select("status, body")
         .eq("key_id", keyId)
         .eq("idem_key", idemKey)
+        .gt("status", 0) // status 0 = 실행 중 표시
         .gt("created_at", new Date(Date.now() - 24 * 3600_000).toISOString())
         .maybeSingle();
       if (error) throw new StoreError(`getIdempotent: ${error.code}`);
       return data;
+    },
+    // 실행 전에 키를 잡는다: 없으면 대기 행(status 0)을 넣고(on conflict do nothing), 있으면 멈춘 대기·24시간 지난
+    // 응답만 조건부 update로 넘겨받는다. 두 문장 모두 한 번에 한 요청만 성공한다(행 잠금 뒤 조건을 다시 본다).
+    async claimIdempotent(keyId, idemKey) {
+      const t = Date.now();
+      const row = { key_id: keyId, idem_key: idemKey, status: 0, body: {}, created_at: new Date(t).toISOString() };
+      const ins = await admin
+        .from("agent_idempotency")
+        .upsert(row, { onConflict: "key_id,idem_key", ignoreDuplicates: true })
+        .select("key_id");
+      if (ins.error) throw new StoreError(`claimIdempotent: ${ins.error.code}`);
+      if (ins.data?.length) return "claimed";
+      const stale = new Date(t - PENDING_STALE_MS).toISOString();
+      const expired = new Date(t - 24 * 3600_000).toISOString();
+      const took = await admin
+        .from("agent_idempotency")
+        .update({ status: 0, body: {}, created_at: row.created_at })
+        .eq("key_id", keyId)
+        .eq("idem_key", idemKey)
+        .or(`and(status.eq.0,created_at.lt."${stale}"),created_at.lt."${expired}"`)
+        .select("key_id");
+      if (took.error) throw new StoreError(`claimIdempotent: ${took.error.code}`);
+      if (took.data?.length) return "claimed";
+      const { data, error } = await admin
+        .from("agent_idempotency")
+        .select("status, body")
+        .eq("key_id", keyId)
+        .eq("idem_key", idemKey)
+        .maybeSingle();
+      if (error) throw new StoreError(`claimIdempotent: ${error.code}`);
+      return data && data.status > 0 ? data : "busy";
+    },
+    async releaseIdempotent(keyId, idemKey) {
+      const { error } = await admin
+        .from("agent_idempotency")
+        .delete()
+        .eq("key_id", keyId)
+        .eq("idem_key", idemKey)
+        .eq("status", 0);
+      if (error) throw new StoreError(`releaseIdempotent: ${error.code}`);
     },
     async putIdempotent(keyId, idemKey, res) {
       const { error } = await admin
