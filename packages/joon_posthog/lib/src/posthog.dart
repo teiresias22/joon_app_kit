@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:posthog_flutter/posthog_flutter.dart';
 
 String? _app;
@@ -39,6 +40,31 @@ Future<void> registerPosthogBase() async {
     'environment',
     kDebugMode ? 'staging' : 'production',
   );
+  await registerInstaller();
+}
+
+/// 스토어가 알려 준 설치 경로. 값이 없으면 'none'
+/// (adb·Flutter로 올린 빌드는 'none'이거나 'com.android.shell' 같은 패키지 이름).
+String installerOf(String? installerStore) =>
+    installerStore == null || installerStore.isEmpty ? 'none' : installerStore;
+
+/// 이 설치본의 설치 경로(package_info_plus `installerStore`).
+/// Android는 설치를 시작한 패키지 — Play에서 받았으면 `com.android.vending`.
+/// iOS는 `com.apple`(App Store) · `com.apple.testflight`(샌드박스 영수증) · `com.apple.simulator`.
+/// 못 읽으면 null — 'none'(읽었는데 없음)과 구분한다.
+Future<String?> readInstaller() async {
+  try {
+    return installerOf((await PackageInfo.fromPlatform()).installerStore);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 설치 경로를 모든 이벤트에 붙인다 — 내 기기에 올린 빌드를 PostHog에서 가려내는 데 쓴다.
+/// 공통 속성을 앱이 직접 등록한다면 초기화 때와 reset 뒤에 이것도 같이 부른다.
+Future<void> registerInstaller() async {
+  final installer = await readInstaller();
+  if (installer != null) await Posthog().register('installer', installer);
 }
 
 /// 계정 생성 10분 안이면 신규 가입(전 앱 공통 기준).

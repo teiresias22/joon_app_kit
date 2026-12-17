@@ -6,7 +6,7 @@ Small Flutter packages shared by my indie apps. Each package is used on its own,
 |---|---|
 | `joon_other_apps` | "Other apps by this developer" screen. Reads `https://apps.joon.is-a.dev/developer-apps.json` |
 | `joon_review_prompt` | Asks for a store review after a few good moments, at most once every 120 days |
-| `joon_posthog` | PostHog setup with `app`/`environment` properties, identity switching, Android install attribution |
+| `joon_posthog` | PostHog setup with `app`/`environment`/`installer` properties, identity switching, Android install attribution |
 | `joon_restore_credentials` | Android zero-tap sign-in restore on a new device (Credential Manager Restore Credentials) for Supabase apps. Server: `deno/restore_key.ts` |
 
 ## Use
