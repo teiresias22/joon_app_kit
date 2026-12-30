@@ -34,6 +34,14 @@ export type AgentStore = {
   audit(entry: AuditEntry): Promise<void>;
   getIdempotent(keyId: string, idemKey: string): Promise<StoredResponse | null>;
   putIdempotent(keyId: string, idemKey: string, res: StoredResponse): Promise<void>;
+  /**
+   * 멱등 키를 실행 전에 원자적으로 잡는다(인스턴스 사이 중복 실행 막기). 저장소에 없으면 같은 인스턴스 안에서만 막는다.
+   * "claimed" = 이 요청이 실행한다. StoredResponse = 이미 끝난 응답을 다시 준다. "busy" = 다른 요청이 실행 중.
+   * 대기 표시는 status 0 행이다. 오래 멈춘 대기(PENDING_STALE_MS)와 24시간 지난 응답은 넘겨받는다.
+   */
+  claimIdempotent?(keyId: string, idemKey: string): Promise<StoredResponse | "claimed" | "busy">;
+  /** 실행이 실패해 응답을 저장하지 않을 때 대기 표시(status 0)를 지운다 — 다시 시도할 수 있게. */
+  releaseIdempotent?(keyId: string, idemKey: string): Promise<void>;
   /** 그 사용자의 짧은 수명 토큰(Supabase access token / Firebase ID token). 발급할 수 없는 계정이면 null. */
   userToken(userId: string): Promise<string | null>;
 };
@@ -64,8 +72,13 @@ export type AgentApiConfig = {
   /** 함수 이름 등 경로 앞부분. Supabase는 "/agent-api". */
   basePath?: string;
   limits?: { perMinute: number; writesPerMinute: number };
+  /** 같은 멱등 키가 다른 인스턴스에서 실행 중일 때 기다리는 횟수·간격. 기본 20번 × 250ms, 넘으면 409. */
+  idempotencyWait?: { tries: number; ms: number };
   now?: () => number;
 };
+
+/** 이보다 오래된 대기 표시는 멈춘 실행(인스턴스 종료 등)으로 보고 넘겨받는다. 저장소 구현이 쓴다. */
+export const PENDING_STALE_MS = 60_000;
 
 /** 핸들러가 던지면 그 상태·코드로 응답한다(검증 400, 권한 403, 없음 404 등). */
 export class ApiError extends Error {
@@ -134,6 +147,9 @@ export function agentApiHandler(config: AgentApiConfig): (req: Request) => Promi
   const limits = config.limits ?? { perMinute: 60, writesPerMinute: 20 };
   const limiter = new RateLimiter(limits.perMinute, limits.writesPerMinute);
   const now = config.now ?? Date.now;
+  const idemWait = config.idempotencyWait ?? { tries: 20, ms: 250 };
+  // 같은 인스턴스에서 실행 중인 멱등 키 — 뒤에 온 요청은 앞 요청이 끝날 때까지 기다렸다 저장된 응답을 받는다
+  const inflight = new Map<string, Promise<void>>();
 
   return async (req) => {
     const url = new URL(req.url);
@@ -175,68 +191,106 @@ export function agentApiHandler(config: AgentApiConfig): (req: Request) => Promi
     const wait = limiter.take(key.id, write, now());
     if (wait) return err(429, "rate_limited", undefined, { "Retry-After": String(wait) });
 
-    // 4) 멱등(POST만)
+    // 4) 멱등(POST만) — 같은 키·같은 멱등 키는 한 번만 실행한다.
+    // 같은 인스턴스는 메모리 잠금으로 줄 세우고, 인스턴스 사이는 store.claimIdempotent로 실행 전에 키를 잡는다.
     const idem = req.method === "POST" ? req.headers.get("Idempotency-Key")?.trim() ?? "" : "";
-    if (req.method === "POST") {
-      if (!idem || idem.length > 200) return err(400, "idempotency_key_required");
-      try {
-        const prev = await store.getIdempotent(key.id, idem);
-        if (prev) return json(prev.body, prev.status, { "Idempotent-Replay": "true" });
-      } catch (e) {
-        console.error("getIdempotent", e);
-        return err(500, "server_error");
-      }
+    if (req.method === "POST" && (!idem || idem.length > 200)) return err(400, "idempotency_key_required");
+    let unlock: (() => void) | null = null;
+    if (idem) {
+      const lockKey = `${key.id}\n${idem}`;
+      while (inflight.has(lockKey)) await inflight.get(lockKey);
+      let done!: () => void;
+      inflight.set(lockKey, new Promise<void>((r) => (done = r)));
+      unlock = () => {
+        inflight.delete(lockKey);
+        done();
+      };
     }
 
-    // 5) 본문
-    let body: Record<string, unknown> = {};
-    if (req.method === "POST" || req.method === "PATCH") {
-      const text = await req.text();
-      if (text) {
+    let claimed = false;
+    let settled = false; // 응답을 저장했거나 저장을 시도했다 — 대기 표시를 지우지 않는다
+    try {
+      if (idem) {
         try {
-          const parsed = JSON.parse(text);
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return err(400, "body_must_be_object");
-          body = parsed;
-        } catch {
-          return err(400, "invalid_json");
+          if (store.claimIdempotent) {
+            for (let i = 0;; i++) {
+              const c = await store.claimIdempotent(key.id, idem);
+              if (c === "claimed") {
+                claimed = true;
+                break;
+              }
+              if (c !== "busy") return json(c.body, c.status, { "Idempotent-Replay": "true" });
+              if (i >= idemWait.tries) {
+                return err(409, "idempotency_in_progress", "the same request is still running, try again", { "Retry-After": "1" });
+              }
+              await new Promise((r) => setTimeout(r, idemWait.ms));
+            }
+          } else {
+            const prev = await store.getIdempotent(key.id, idem);
+            if (prev) return json(prev.body, prev.status, { "Idempotent-Replay": "true" });
+          }
+        } catch (e) {
+          console.error("claimIdempotent", e);
+          return err(500, "server_error");
         }
       }
-    }
 
-    // 6) 실행
-    let status: number;
-    let out: unknown;
-    let targetId: string | null = null;
-    try {
-      const token = await store.userToken(key.user_id);
-      if (!token) return err(409, "account_not_supported", "this account cannot be used with API keys");
-      await store.touchKey(key.id).catch((e) => console.error("touchKey", e));
-      const r = await route.handler({ userId: key.user_id, token, params, query: url.searchParams, body, keyId: key.id });
-      status = r.status ?? 200;
-      out = r.body;
-      targetId = r.targetId ?? null;
-    } catch (e) {
-      if (e instanceof ApiError) {
-        status = e.status;
-        out = { error: e.code, ...(e.message !== e.code ? { message: e.message } : {}) };
-      } else {
-        console.error(route.method, route.pattern, e);
-        status = 500;
-        out = { error: "server_error" };
+      // 5) 본문
+      let body: Record<string, unknown> = {};
+      if (req.method === "POST" || req.method === "PATCH") {
+        const text = await req.text();
+        if (text) {
+          try {
+            const parsed = JSON.parse(text);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return err(400, "body_must_be_object");
+            body = parsed;
+          } catch {
+            return err(400, "invalid_json");
+          }
+        }
       }
-    }
 
-    // 7) 멱등 저장(성공만 — 실패는 다시 시도할 수 있어야 한다) + 감사
-    if (idem && status < 300) {
-      await store.putIdempotent(key.id, idem, { status, body: out }).catch((e) => console.error("putIdempotent", e));
+      // 6) 실행
+      let status: number;
+      let out: unknown;
+      let targetId: string | null = null;
+      try {
+        const token = await store.userToken(key.user_id);
+        if (!token) return err(409, "account_not_supported", "this account cannot be used with API keys");
+        await store.touchKey(key.id).catch((e) => console.error("touchKey", e));
+        const r = await route.handler({ userId: key.user_id, token, params, query: url.searchParams, body, keyId: key.id });
+        status = r.status ?? 200;
+        out = r.body;
+        targetId = r.targetId ?? null;
+      } catch (e) {
+        if (e instanceof ApiError) {
+          status = e.status;
+          out = { error: e.code, ...(e.message !== e.code ? { message: e.message } : {}) };
+        } else {
+          console.error(route.method, route.pattern, e);
+          status = 500;
+          out = { error: "server_error" };
+        }
+      }
+
+      // 7) 멱등 저장(성공만 — 실패는 다시 시도할 수 있어야 한다) + 감사
+      if (idem && status < 300) {
+        settled = true; // 저장이 실패해도 대기 표시는 남긴다 — 지우면 다시 시도가 같은 쓰기를 또 한다
+        await store.putIdempotent(key.id, idem, { status, body: out }).catch((e) => console.error("putIdempotent", e));
+      }
+      // MCP 도구 호출(agent_mcp.ts가 X-Mcp-Tool을 붙인다)은 mcp:<도구>로 남긴다
+      const tool = req.headers.get("X-Mcp-Tool") ?? "";
+      const auditPath = /^[a-z_]{1,64}$/.test(tool) ? `mcp:${tool}` : route.pattern;
+      await store
+        .audit({ key_id: key.id, user_id: key.user_id, method: route.method, path: auditPath, status, target_id: targetId })
+        .catch((e) => console.error("audit", e));
+      return json(out, status);
+    } finally {
+      if (claimed && !settled && store.releaseIdempotent) {
+        await store.releaseIdempotent(key.id, idem).catch((e) => console.error("releaseIdempotent", e));
+      }
+      unlock?.();
     }
-    // MCP 도구 호출(agent_mcp.ts가 X-Mcp-Tool을 붙인다)은 mcp:<도구>로 남긴다
-    const tool = req.headers.get("X-Mcp-Tool") ?? "";
-    const auditPath = /^[a-z_]{1,64}$/.test(tool) ? `mcp:${tool}` : route.pattern;
-    await store
-      .audit({ key_id: key.id, user_id: key.user_id, method: route.method, path: auditPath, status, target_id: targetId })
-      .catch((e) => console.error("audit", e));
-    return json(out, status);
   };
 }
 

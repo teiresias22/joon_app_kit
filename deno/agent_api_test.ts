@@ -197,3 +197,98 @@ Deno.test("Firebase custom token: RS256 서명이 공개키로 검증된다", as
   assertEquals(claims.uid, "uid-1");
   assertEquals(claims.exp - claims.iat, 3600);
 });
+
+// ── 동시 멱등(Codex 리뷰 #1: 같은 키 동시 요청이 두 번 쓰였다) ─────────────────
+
+const slowPost = (counter: { n: number }, ms = 20, fail = false) => [{
+  method: "POST" as const,
+  pattern: "/v1/days",
+  scope: "write" as const,
+  handler: async () => {
+    const n = ++counter.n;
+    await new Promise((r) => setTimeout(r, ms));
+    if (fail) throw new ApiError(422, "nope");
+    return { status: 201, body: { n } };
+  },
+}];
+
+Deno.test("같은 멱등 키 동시 요청은 한 번만 실행하고 둘 다 같은 응답", async () => {
+  const { store } = await memoryStore();
+  const counter = { n: 0 };
+  const h = agentApiHandler({ routes: slowPost(counter), store, basePath: "/agent-api" });
+  const res = await Promise.all([1, 2, 3].map(() => h(req("POST", "/v1/days", { body: {}, idem: "same" }))));
+  assertEquals(counter.n, 1);
+  const bodies = await Promise.all(res.map((r) => r.json()));
+  assertEquals(bodies, [{ n: 1 }, { n: 1 }, { n: 1 }]);
+  assertEquals(res.filter((r) => r.headers.get("Idempotent-Replay") === "true").length, 2);
+});
+
+Deno.test("동시 요청 중 앞 요청이 실패하면 뒤 요청이 다시 실행한다", async () => {
+  const { store } = await memoryStore();
+  const counter = { n: 0 };
+  const h = agentApiHandler({ routes: slowPost(counter, 5, true), store, basePath: "/agent-api" });
+  const res = await Promise.all([1, 2].map(() => h(req("POST", "/v1/days", { body: {}, idem: "f" }))));
+  assertEquals(res.map((r) => r.status), [422, 422]);
+  assertEquals(counter.n, 2);
+});
+
+/** claimIdempotent가 있는 저장소 — 다른 인스턴스와 공유하는 DB처럼. */
+function claimingStore(base: AgentStore) {
+  const rows = new Map<string, StoredResponse | "pending">();
+  const k = (a: string, b: string) => `${a}/${b}`;
+  const s: AgentStore = {
+    ...base,
+    getIdempotent: (a, b) => {
+      const v = rows.get(k(a, b));
+      return Promise.resolve(v && v !== "pending" ? v : null);
+    },
+    putIdempotent: (a, b, r) => (rows.set(k(a, b), r), Promise.resolve()),
+    claimIdempotent: (a, b) => {
+      const v = rows.get(k(a, b));
+      if (!v) return (rows.set(k(a, b), "pending"), Promise.resolve("claimed" as const));
+      return Promise.resolve(v === "pending" ? "busy" as const : v);
+    },
+    releaseIdempotent: (a, b) => {
+      if (rows.get(k(a, b)) === "pending") rows.delete(k(a, b));
+      return Promise.resolve();
+    },
+  };
+  return { store: s, rows };
+}
+
+Deno.test("다른 인스턴스가 실행 중이면 기다렸다 그 응답을 다시 주고, 끝나지 않으면 409", async () => {
+  const { store: base } = await memoryStore();
+  const { store, rows } = claimingStore(base);
+  const counter = { n: 0 };
+  const h = agentApiHandler({ routes: slowPost(counter), store, basePath: "/agent-api", idempotencyWait: { tries: 5, ms: 5 } });
+
+  rows.set("k1/other", "pending"); // 다른 인스턴스가 잡았다
+  setTimeout(() => rows.set("k1/other", { status: 201, body: { n: 99 } }), 12);
+  const replay = await h(req("POST", "/v1/days", { body: {}, idem: "other" }));
+  assertEquals(replay.status, 201);
+  assertEquals(replay.headers.get("Idempotent-Replay"), "true");
+  assertEquals(await replay.json(), { n: 99 });
+  assertEquals(counter.n, 0);
+
+  rows.set("k1/stuck", "pending");
+  const busy = await h(req("POST", "/v1/days", { body: {}, idem: "stuck" }));
+  assertEquals(busy.status, 409);
+  assertEquals((await busy.json()).error, "idempotency_in_progress");
+  assertEquals(busy.headers.get("Retry-After"), "1");
+  assertEquals(counter.n, 0);
+});
+
+Deno.test("잡은 키는 성공하면 응답으로 바뀌고, 실패·잘못된 본문이면 풀린다", async () => {
+  const { store: base } = await memoryStore();
+  const { store, rows } = claimingStore(base);
+  const counter = { n: 0 };
+  const ok = agentApiHandler({ routes: slowPost(counter, 1), store, basePath: "/agent-api" });
+  assertEquals((await ok(req("POST", "/v1/days", { body: {}, idem: "a" }))).status, 201);
+  assertEquals(rows.get("k1/a"), { status: 201, body: { n: 1 } });
+
+  const bad = agentApiHandler({ routes: slowPost(counter, 1, true), store, basePath: "/agent-api" });
+  assertEquals((await bad(req("POST", "/v1/days", { body: {}, idem: "b" }))).status, 422);
+  assertEquals(rows.has("k1/b"), false);
+  assertEquals((await bad(req("POST", "/v1/days", { body: [1], idem: "c" }))).status, 400);
+  assertEquals(rows.has("k1/c"), false);
+});
